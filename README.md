@@ -1,5 +1,8 @@
 # WhatsApp Multi Manager: MCP relay
 
+The app itself lives in `ABD-GIT-13/Whatsapp-Manager` (`desktop-csharp/`); this repository holds only the relay
+(copied from that repository's `mcp-relay/` folder) so Vercel can deploy it directly.
+
 Lets Claude (or any MCP client) use the WhatsApp Multi Manager app on your PC: list and read chats, send messages
 from any of your numbers to an existing chat or to a new number, and run the unanswered-chats check.
 
@@ -41,12 +44,12 @@ finishes a command more than 3 minutes after receiving it.
 
 ## Deploy on Vercel (free Hobby plan)
 
-1. Vercel → **Add New… → Project** → import the `Whatsapp-Manager` GitHub repository. Vercel deploys the default
-   branch (`main`), so the `mcp-relay` folder must be on `main` (merge the pull request first), or set the project's
-   *Settings → Git → Production Branch* to the branch that has it.
+1. Vercel → **Add New… → Project** → import this repository (`whatsapp-multi-relay`). Vercel deploys `main`, and
+   every push to `main` deploys again by itself.
 2. **Project Name:** for example `wam-mcp-relay`. Your relay address is then `https://wam-mcp-relay.vercel.app`
    (Vercel shows it after the deploy; if the name is taken, it adds something to it).
-3. **Root Directory:** `mcp-relay`. Framework preset: *Other*. Leave the build settings empty.
+3. **Root Directory:** leave it as it is (the relay is at the top of this repository). Framework preset: *Other*.
+   Leave the build settings empty.
 4. **Environment Variables:** `MONGODB_URI` = the same MongoDB Atlas connection string the dashboard uses
    (in the PC's `.env` or in Railway's variables).
 5. **Deploy.** Open `https://<your-project>.vercel.app/health`: it should show `"database": true`.
