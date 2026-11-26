@@ -1,0 +1,82 @@
+# WhatsApp Multi Manager: MCP relay
+
+Lets Claude (or any MCP client) use the WhatsApp Multi Manager app on your PC: list and read chats, send messages
+from any of your numbers to an existing chat or to a new number, and run the unanswered-chats check.
+
+```
+Claude ──MCP──▶ relay on Vercel (this folder) ◀── the app checks in every 10 s (2 s while Claude is active)
+                       │
+                  MongoDB Atlas (your existing database, separate "wam_mcp_relay" database inside it)
+```
+
+Nothing connects into the PC: the app only makes outgoing HTTPS calls. Claude logs in with OAuth: when you add the
+connector, a page opens where you paste the token from the app (like a WordPress application password). The relay
+stores only hashes of tokens.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `get_status` | App online?, numbers (connected / QR / loading, unread), report settings and last check, AI sending limits |
+| `list_chats` | Recent chats of a number: last message, who wrote last, time, phone. Filters: `unread`, `waiting_on_us`, `waiting_on_them`, search |
+| `read_chat` | Latest messages of one chat, by exact name or phone number (read only, nothing marked as read) |
+| `send_message` | Sends a text from a number, to `phone` (existing or new chat) or `chat` (exact chat/group name). Line breaks, emoji and *bold* work |
+| `react_to_message` | Adds, changes or removes **our** emoji reaction on any message (`emoji: ""` removes it). `message_id` comes from `read_chat` |
+| `edit_message` | Rewrites one of **our own** messages (WhatsApp allows it for 15 minutes, text only, and shows "edited") |
+| `delete_message` | Deletes a message for everybody (our own, about 2 days) or only for us (`for_everyone: false`) |
+| `check_unanswered` | Runs the unanswered check now; optionally posts the report to the group |
+| `get_result` | The result of a command that took longer than the wait (slow sends) |
+
+`read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
+message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use
+up the daily message limit. Editing and deleting open the chat to use WhatsApp's own message menu, which marks the
+chat as read; reacting does not open it.
+
+The relay only offers the tools the app reports it can run (the app sends its `capabilities` with each check-in), so
+an older app is never shown a tool it would refuse, and the relay and the app can be updated separately.
+
+Sending is off until you turn on **Allow sending messages** in the app, and is limited per day (50 by default).
+A retried identical send within 5 minutes is joined to the first one (not sent twice), and the app never starts or
+finishes a command more than 3 minutes after receiving it.
+
+## Deploy on Vercel (free Hobby plan)
+
+1. Vercel → **Add New… → Project** → import the `Whatsapp-Manager` GitHub repository. Vercel deploys the default
+   branch (`main`), so the `mcp-relay` folder must be on `main` (merge the pull request first), or set the project's
+   *Settings → Git → Production Branch* to the branch that has it.
+2. **Project Name:** for example `wam-mcp-relay`. Your relay address is then `https://wam-mcp-relay.vercel.app`
+   (Vercel shows it after the deploy; if the name is taken, it adds something to it).
+3. **Root Directory:** `mcp-relay`. Framework preset: *Other*. Leave the build settings empty.
+4. **Environment Variables:** `MONGODB_URI` = the same MongoDB Atlas connection string the dashboard uses
+   (in the PC's `.env` or in Railway's variables).
+5. **Deploy.** Open `https://<your-project>.vercel.app/health`: it should show `"database": true`.
+
+MongoDB Atlas must accept connections from Vercel: Atlas → *Network Access* → `0.0.0.0/0` (Railway already needs
+the same). The relay uses its own database, `wam_mcp_relay`, and never touches the dashboard's data.
+
+Optional variables: `MONGODB_DB` (database name), `PUBLIC_URL` (if you use your own domain), `MAX_DEVICES` (default 1000),
+`ALLOWED_REDIRECT_HOSTS` (extra OAuth callback hosts, comma separated).
+
+## Connect Claude
+
+1. In the app: ⚙ Settings → **AI control** → enter your relay address → tick *Turn on AI control* → **Save**.
+   The status turns green.
+2. In Claude: **Settings → Connectors → Add custom connector** → URL `https://<your relay>/mcp` (the app shows it,
+   with a Copy button) → **Add** → **Connect**.
+3. On the page that opens, paste the token (app: **Copy token**) → **Allow**.
+
+Clients that can send a fixed header can also use `Authorization: Bearer <app token>` directly.
+
+## Usage on the free plan
+
+Each check-in is one short function call (about 260,000 a month with the app running all the time, under the 1 million
+included). A tool call waits for the app (usually 2-10 s). After 45 s the relay answers "still running" and Claude picks up the
+result with `get_result` (a send that has to reload WhatsApp can take a minute).
+Vercel's Hobby plan is for personal, non-commercial use.
+
+## Test
+
+```bash
+npm install
+npm test   # in-memory store; set TEST_MONGODB_URI to run the same test against a real MongoDB
+```

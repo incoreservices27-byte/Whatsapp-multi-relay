@@ -1,0 +1,255 @@
+// End-to-end test of the relay with an in-memory store: the app checks in, Claude registers, the user pastes
+// the token, Claude gets a token, lists tools and sends a message that a fake app executes.
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { setStoreForTests, memoryStore, mongoStore } from '../lib/store.js';
+import { handle } from '../api/index.js';
+
+process.env.MONGODB_URI = 'memory'; // only checked for presence by /health
+// Set TEST_MONGODB_URI to run the same test against a real MongoDB.
+const store = process.env.TEST_MONGODB_URI ? mongoStore(process.env.TEST_MONGODB_URI, 'wam_relay_test_' + Date.now()) : memoryStore();
+after(async () => { if (store.client) { await store.db?.dropDatabase().catch(() => {}); await store.client.close(); } });
+setStoreForTests(store);
+
+const BASE = 'https://relay.test';
+const call = (path, { method = 'GET', headers = {}, body, form } = {}) => {
+  const h = { ...headers };
+  let payload;
+  if (form) { h['content-type'] = 'application/x-www-form-urlencoded'; payload = new URLSearchParams(form).toString(); }
+  else if (body !== undefined) { h['content-type'] = 'application/json'; payload = JSON.stringify(body); }
+  // Vercel passes the original path in __p (see vercel.json).
+  const [p, q] = path.split('?');
+  const url = `${BASE}/api/index?__p=${encodeURIComponent(p)}${q ? '&' + q : ''}`;
+  return handle(new Request(url, { method, headers: h, body: payload }));
+};
+
+const appToken = 'wam_' + randomBytes(32).toString('base64url');
+const appAuth = { authorization: `Bearer ${appToken}` };
+
+// A fake app: checks in, runs commands, reports results.
+async function appSync(results = [], snapshot = {}) {
+  const r = await call('/device/sync', {
+    method: 'POST', headers: appAuth,
+    body: { appVersion: '3.0.0', snapshot: { accounts: [{ name: 'Sales', status: 'ready', unread: 2 }], ...snapshot }, results },
+  });
+  assert.equal(r.status, 200);
+  return r.json();
+}
+
+let accessToken;
+
+test('metadata and 401 challenge', async () => {
+  const prm = await (await call('/.well-known/oauth-protected-resource')).json();
+  assert.equal(prm.resource, `${BASE}/mcp`);
+  const asm = await (await call('/.well-known/oauth-authorization-server')).json();
+  assert.equal(asm.token_endpoint, `${BASE}/token`);
+  assert.deepEqual(asm.code_challenge_methods_supported, ['S256']);
+  const r = await call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'initialize' } });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get('www-authenticate'), /resource_metadata="https:\/\/relay\.test\/\.well-known\/oauth-protected-resource"/);
+});
+
+test('app checks in; OAuth flow with pasted token', async () => {
+  const first = await appSync();
+  assert.deepEqual(first.commands, []);
+  assert.equal(first.pollSeconds, 10);
+
+  // Bad redirect address is refused.
+  let r = await call('/register', { method: 'POST', body: { redirect_uris: ['https://evil.example/cb'] } });
+  assert.equal(r.status, 400);
+
+  const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+  r = await call('/register', { method: 'POST', body: { client_name: 'Claude', redirect_uris: [redirectUri] } });
+  assert.equal(r.status, 201);
+  const { client_id } = await r.json();
+
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const params = { response_type: 'code', client_id, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'whatsapp', resource: `${BASE}/mcp` };
+
+  r = await call('/authorize?' + new URLSearchParams(params));
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Connect WhatsApp Multi Manager/);
+
+  // Wrong token: page again with an error.
+  r = await call('/authorize', { method: 'POST', form: { ...params, token: 'wam_' + 'x'.repeat(43), decision: 'allow' } });
+  assert.equal(r.status, 400);
+  assert.match(await r.text(), /has not connected/);
+
+  // Cancel: back to Claude with access_denied.
+  r = await call('/authorize', { method: 'POST', form: { ...params, decision: 'deny' } });
+  assert.equal(r.status, 302);
+  assert.match(r.headers.get('location'), /error=access_denied/);
+
+  r = await call('/authorize', { method: 'POST', form: { ...params, token: appToken, decision: 'allow' } });
+  assert.equal(r.status, 302);
+  const loc = new URL(r.headers.get('location'));
+  assert.equal(loc.origin + loc.pathname, redirectUri);
+  assert.equal(loc.searchParams.get('state'), 'xyz');
+  const code = loc.searchParams.get('code');
+
+  // Wrong verifier fails (and uses up the code).
+  r = await call('/token', { method: 'POST', form: { grant_type: 'authorization_code', code, code_verifier: 'nope', client_id, redirect_uri: redirectUri } });
+  assert.equal(r.status, 400);
+
+  // Get a fresh code and exchange it properly.
+  r = await call('/authorize', { method: 'POST', form: { ...params, token: appToken, decision: 'allow' } });
+  const code2 = new URL(r.headers.get('location')).searchParams.get('code');
+  r = await call('/token', { method: 'POST', form: { grant_type: 'authorization_code', code: code2, code_verifier: verifier, client_id, redirect_uri: redirectUri } });
+  assert.equal(r.status, 200);
+  const tokens = await r.json();
+  assert.match(tokens.access_token, /^wamat_/);
+  // Code cannot be used twice.
+  r = await call('/token', { method: 'POST', form: { grant_type: 'authorization_code', code: code2, code_verifier: verifier, client_id } });
+  assert.equal(r.status, 400);
+
+  // Refresh rotates.
+  r = await call('/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id } });
+  assert.equal(r.status, 200);
+  const refreshed = await r.json();
+  r = await call('/token', { method: 'POST', form: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id } });
+  assert.equal(r.status, 400);
+  accessToken = refreshed.access_token;
+});
+
+const mcp = (msg, token = accessToken) => call('/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' }, body: msg });
+
+test('MCP initialize, tools/list, get_status', async () => {
+  let r = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  const init = await r.json();
+  assert.equal(init.result.protocolVersion, '2025-06-18');
+  r = await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal(r.status, 202);
+  const list = await (await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['get_status', 'list_chats', 'read_chat', 'send_message', 'check_unanswered', 'get_result']);
+  const st = await (await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_status', arguments: {} } })).json();
+  const status = JSON.parse(st.result.content[0].text);
+  assert.equal(status.app_online, true);
+  assert.equal(status.accounts[0].name, 'Sales');
+
+  // The app token itself also works as a fixed Bearer header.
+  const r2 = await mcp({ jsonrpc: '2.0', id: 4, method: 'ping' }, appToken);
+  assert.equal(r2.status, 200);
+});
+
+test('send_message goes through the app and comes back', async () => {
+  // Validation happens at the relay.
+  let res = await (await mcp({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'send_message', arguments: { text: 'hi' } } })).json();
+  assert.equal(res.result.isError, true);
+
+  const pending = mcp({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'send_message', arguments: { account: 'Sales', phone: '923001234567', text: 'Hello\nthere' } } });
+  // Claude is active now, so the app is told to poll fast; it picks the command up.
+  let got;
+  for (let i = 0; i < 20 && !got?.commands.length; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    got = await appSync();
+  }
+  assert.equal(got.commands.length, 1);
+  assert.equal(got.pollSeconds, 2);
+  const cmd = got.commands[0];
+  assert.equal(cmd.tool, 'send_message');
+  assert.equal(cmd.args.phone, '923001234567');
+  await appSync([{ id: cmd.id, ok: true, result: { ok: true, sent: true, to: '+923001234567' } }]);
+  res = await (await pending).json();
+  assert.equal(res.result.isError, undefined);
+  assert.equal(JSON.parse(res.result.content[0].text).sent, true);
+
+  // An error from the app is reported as a tool error.
+  const p2 = mcp({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'read_chat', arguments: { chat: 'Nobody' } } });
+  let c2;
+  for (let i = 0; i < 20 && !c2?.commands.length; i++) { await new Promise((r) => setTimeout(r, 100)); c2 = await appSync(); }
+  await appSync([{ id: c2.commands[0].id, ok: false, error: 'No chat named "Nobody".' }]);
+  res = await (await p2).json();
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /Nobody/);
+});
+
+test('a retried send is not sent twice; a busy app gets no new commands', async () => {
+  const args = { account: 'Sales', phone: '+92 300 1234567', text: 'Same message' };
+  const first = mcp({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'send_message', arguments: args } });
+  let got;
+  for (let i = 0; i < 20 && !got?.commands.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await appSync(); }
+  assert.equal(got.commands.length, 1);
+  assert.equal(got.commands[0].deadlineSeconds, 180);
+  // While the app is busy (accept: 0) a retry joins the first command instead of queuing a second send.
+  const retry = mcp({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'send_message', arguments: { ...args, phone: '923001234567' } } });
+  await new Promise((r) => setTimeout(r, 300));
+  const busy = await (await call('/device/sync', { method: 'POST', headers: appAuth, body: { accept: 0 } })).json();
+  assert.equal(busy.commands.length, 0);
+  await appSync([{ id: got.commands[0].id, ok: true, result: { sent: true } }]);
+  const [r1, r2] = await Promise.all([first, retry].map(async (p) => (await p).json()));
+  assert.equal(JSON.parse(r1.result.content[0].text).sent, true);
+  assert.equal(JSON.parse(r2.result.content.at(-1).text).sent, true);
+  // Done already: answered at once with a note, and nothing new is queued.
+  const again = await (await mcp({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'send_message', arguments: args } })).json();
+  assert.match(again.result.content[0].text, /NOT done again/);
+  assert.equal((await appSync()).commands.length, 0);
+});
+
+test('an older app is offered only the tools it knows; a v4 app gets react/edit/delete too', async () => {
+  // The fake app has not reported the new capabilities, so the new tools stay hidden.
+  let list = await (await mcp({ jsonrpc: '2.0', id: 30, method: 'tools/list' })).json();
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['get_status', 'list_chats', 'read_chat', 'send_message', 'check_unanswered', 'get_result']);
+  // Calling one anyway is refused at the relay, so nothing is queued for the PC.
+  let res = await (await mcp({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'delete_message', arguments: { chat: 'Ali', message_id: 'false_923@c.us_X' } } })).json();
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /older version/);
+  assert.equal((await appSync()).commands.length, 0);
+
+  // A v4 app says what it can do.
+  const caps = ['message_react', 'message_edit', 'message_delete'];
+  await appSync([], { capabilities: caps });
+  list = await (await mcp({ jsonrpc: '2.0', id: 32, method: 'tools/list' })).json();
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['get_status', 'list_chats', 'read_chat', 'send_message', 'react_to_message', 'edit_message', 'delete_message', 'check_unanswered', 'get_result']);
+  // The relay's own capability hint is not sent to Claude.
+  assert.equal(list.result.tools.some((t) => 'requires' in t), false);
+
+  // Arguments are checked at the relay before anything reaches the PC.
+  res = await (await mcp({ jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'delete_message', arguments: { chat: 'Ali', message_id: 'false_923@c.us_X', for_everyone: 'yes' } } })).json();
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /true or false/);
+  res = await (await mcp({ jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'edit_message', arguments: { chat: 'Ali', message_id: 'false_923@c.us_X', text: 'hi', extra: 1 } } })).json();
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /Unknown argument/);
+
+  // A reaction goes through the app like any other command.
+  const pending = mcp({ jsonrpc: '2.0', id: 35, method: 'tools/call', params: { name: 'react_to_message', arguments: { account: 'Sales', chat: 'Ali', message_id: 'false_923@c.us_X', emoji: '👍' } } });
+  let got;
+  for (let i = 0; i < 20 && !got?.commands.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await appSync([], { capabilities: caps }); }
+  assert.equal(got.commands.length, 1);
+  assert.equal(got.commands[0].tool, 'react_to_message');
+  assert.equal(got.commands[0].args.message_id, 'false_923@c.us_X');
+  await appSync([{ id: got.commands[0].id, ok: true, result: { ok: true, chat_id: 'Ali', message_id: 'false_923@c.us_X', emoji: '👍', confirmed: true } }], { capabilities: caps });
+  res = await (await pending).json();
+  assert.equal(res.result.isError, undefined);
+  assert.equal(JSON.parse(res.result.content[0].text).emoji, '👍');
+  // The same reaction again is joined to the first one, not sent twice.
+  res = await (await mcp({ jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'react_to_message', arguments: { account: 'Sales', chat: 'Ali', message_id: 'false_923@c.us_X', emoji: '👍' } } })).json();
+  assert.match(res.result.content[0].text, /NOT done again/);
+});
+
+test('only Claude callback addresses are accepted', async () => {
+  for (const uri of ['https://evil.claude.ai/api/mcp/auth_callback', 'https://claude.ai/other', 'http://claude.ai/api/mcp/auth_callback']) {
+    const r = await call('/register', { method: 'POST', body: { redirect_uris: [uri] } });
+    assert.equal(r.status, 400, uri);
+  }
+  for (const uri of ['https://claude.com/api/mcp/auth_callback', 'http://localhost:33418/callback']) {
+    const r = await call('/register', { method: 'POST', body: { redirect_uris: [uri] } });
+    assert.equal(r.status, 201, uri);
+  }
+});
+
+test('offline app and revoke', async () => {
+  // Pretend the app was last seen 2 minutes ago.
+  const id = createHash('sha256').update(appToken).digest('hex');
+  await store.saveDevice(id, { lastSeen: new Date(Date.now() - 120000) });
+  let res = await (await mcp({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'list_chats', arguments: {} } })).json();
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /not online/);
+
+  const r = await call('/device/revoke', { method: 'POST', headers: appAuth, body: {} });
+  assert.equal(r.status, 200);
+  const after = await mcp({ jsonrpc: '2.0', id: 9, method: 'ping' });
+  assert.equal(after.status, 401);
+});
