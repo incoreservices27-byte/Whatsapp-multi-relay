@@ -42,6 +42,22 @@ Sending is off until you turn on **Allow sending messages** in the app, and is l
 A retried identical send within 5 minutes is joined to the first one (not sent twice), and the app never starts or
 finishes a command more than 3 minutes after receiving it.
 
+## Hide numbers from AI (owner only)
+
+In Vercel → the relay project → **Settings → Environment Variables**, add `PRIVATE_NUMBERS` with the WhatsApp numbers
+Claude must never see, separated by commas (e.g. `+92 300 1234567, 923331112222`), choose **Sensitive/Secret**,
+save, then **Redeploy**. Remove a number (or the variable) and redeploy to show it again.
+
+- Claude never sees a hidden number: it is missing from `get_status`, every command for it answers
+  "No account named …", and its chats are removed from `check_unanswered` (the report posted in the group is unchanged).
+- The number is matched by the WhatsApp account's own phone number, read from WhatsApp in the app, so renaming the
+  number in the app changes nothing. The app sends only a fingerprint (SHA-256) of it, never the number.
+- While the list is set, a number whose own phone number is not known yet (loading, logged out) is hidden too, and an
+  app older than v4.1.0 gets no access at all.
+- Nobody at the PC can change this: the list is not in the app or its files, and the app's relay address is fixed.
+  Only people who can edit this Vercel project can. (Limit: someone who rebuilds or patches the app itself could make
+  it lie about which number a result came from. The app enforces the list too, as a second guard.)
+
 ## Deploy on Vercel (free Hobby plan)
 
 1. Vercel → **Add New… → Project** → import this repository (`whatsapp-multi-relay`). Vercel deploys `main`, and

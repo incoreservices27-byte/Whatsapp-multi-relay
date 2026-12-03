@@ -240,6 +240,67 @@ test('only Claude callback addresses are accepted', async () => {
   }
 });
 
+test('hidden numbers: never shown, refused, and scrubbed from results', async () => {
+  const { selfHash } = await import('../lib/privacy.js');
+  process.env.PRIVATE_NUMBERS = '+92 300 1111111';
+  try {
+    const sync = (snapshot, results = []) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.1.0', snapshot, results } }).then((r) => r.json());
+    // An old app (no privacy capability): no numbers at all while numbers are hidden.
+    let s = await sync({ accounts: [{ name: 'Sales', status: 'connected' }] });
+    assert.equal(s.privateHashes.length, 1);
+    let st = JSON.parse((await (await mcp({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'get_status', arguments: {} } })).json()).result.content[0].text);
+    assert.deepEqual(st.accounts, []);
+    let res = await (await mcp({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'list_chats', arguments: { account: 'Sales' } } })).json();
+    assert.match(res.result.content[0].text, /Update WhatsApp Multi Manager/);
+
+    // A current app: the hidden number and a number whose own phone is unknown are left out; fingerprints are not shown.
+    await sync({
+      capabilities: ['privacy_v1'],
+      report: { sender_account: 'Private' },
+      accounts: [
+        { name: 'Sales', status: 'connected', self_hash: selfHash('923002222222') },
+        { name: 'Private', status: 'connected', self_hash: selfHash('923001111111') },
+        { name: 'Loading one', status: 'loading', self_hash: null },
+      ],
+    });
+    const raw = (await (await mcp({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'get_status', arguments: {} } })).json()).result.content[0].text;
+    st = JSON.parse(raw);
+    assert.deepEqual(st.accounts.map((a) => a.name), ['Sales']);
+    assert.equal(st.report.sender_account, null);
+    assert.doesNotMatch(raw, /self_hash|Private/);
+
+    // Naming the hidden account: refused exactly like an account that does not exist; nothing is queued.
+    res = await (await mcp({ jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'read_chat', arguments: { account: 'private', phone: '923009999999' } } })).json();
+    assert.equal(res.result.isError, true);
+    assert.equal(res.result.content[0].text, 'No account named "private".');
+    assert.equal((await sync({ capabilities: ['privacy_v1'] })).commands.length, 0);
+
+    // A result the app tags with a hidden number's fingerprint never reaches Claude.
+    const pending = mcp({ jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'list_chats', arguments: {} } });
+    let got;
+    for (let i = 0; i < 20 && !got?.commands.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync({ capabilities: ['privacy_v1'] }); }
+    await sync({ capabilities: ['privacy_v1'] }, [{ id: got.commands[0].id, ok: true, result: { account: 'Private', account_hash: selfHash('923001111111'), chats: [{ chat: 'secret' }] } }]);
+    res = await (await pending).json();
+    assert.equal(res.result.isError, true);
+    assert.doesNotMatch(JSON.stringify(res), /secret/);
+
+    // check_unanswered: hidden numbers' chats are removed, and the report text with them.
+    const p2 = mcp({ jsonrpc: '2.0', id: 35, method: 'tools/call', params: { name: 'check_unanswered', arguments: {} } });
+    got = null;
+    for (let i = 0; i < 20 && !got?.commands.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync({ capabilities: ['privacy_v1'] }); }
+    await sync({ capabilities: ['privacy_v1'] }, [{ id: got.commands[0].id, ok: true, result: {
+      waiting_on_us: [{ account: 'Sales', account_hash: selfHash('923002222222'), chat: 'Ali' }, { account: 'Private', account_hash: selfHash('923001111111'), chat: 'secret' }],
+      waiting_on_them: [], accounts: [], report_text: 'Ali, secret', report_text_private_safe: true,
+    } }]);
+    const out = JSON.parse((await (await p2).json()).result.content[0].text);
+    assert.deepEqual(out.waiting_on_us.map((c) => c.chat), ['Ali']);
+    assert.equal(out.report_text, undefined);
+    assert.equal(out.waiting_on_us[0].account_hash, undefined);
+  } finally {
+    delete process.env.PRIVATE_NUMBERS;
+  }
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');
