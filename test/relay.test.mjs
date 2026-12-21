@@ -305,6 +305,51 @@ test('hidden numbers: never shown, refused, and scrubbed from results', async ()
   }
 });
 
+test('media: photos shown, voice notes transcribed, spoken text sent as audio', async () => {
+  const sync = (results = []) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.3.0', snapshot: { capabilities: ['privacy_v1', 'media_v1'], accounts: [{ name: 'Sales', status: 'connected', self_hash: 'x' }] }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  // Stand-in for Cloudflare Workers AI.
+  globalThis.__wamAi = { run: async (model, input) => (model.includes('whisper') ? { text: 'Assalam o alaikum, price kya hai?', transcription_info: { language: 'ur' } } : { audio: Buffer.from('mp3:' + input.prompt).toString('base64') }) };
+  try {
+    await sync();
+    const list = await (await mcp({ jsonrpc: '2.0', id: 49, method: 'tools/list' })).json();
+    assert.ok(list.result.tools.some((t) => t.name === 'get_media') && list.result.tools.some((t) => t.name === 'send_voice'));
+
+    // A photo: Claude gets the image itself.
+    let { res } = await run('get_media', { chat: 'Ali', message_id: 'false_1@c.us_A' }, () => ({ ok: true, kind: 'image', type: 'image', mimetype: 'image/jpeg', size: 1000, data: '/9j/AAAA', caption: 'menu', account_hash: 'x' }));
+    assert.equal(res.content[1].type, 'image');
+    assert.equal(res.content[1].mimeType, 'image/jpeg');
+    assert.match(res.content[0].text, /menu/);
+
+    // A voice note: Claude gets the words.
+    ({ res } = await run('get_media', { chat: 'Ali', message_id: 'false_1@c.us_B' }, () => ({ ok: true, kind: 'voice', type: 'ptt', mimetype: 'audio/ogg; codecs=opus', size: 9000, seconds: 4, data: 'T2dnUw==', account_hash: 'x' })));
+    const voice = JSON.parse(res.content[0].text);
+    assert.equal(voice.transcript, 'Assalam o alaikum, price kya hai?');
+    assert.equal(voice.language, 'ur');
+
+    // Spoken text: the relay makes the audio, the app sends it as a file.
+    let sent;
+    ({ res, cmd: sent } = await run('send_voice', { phone: '923001234567', text: 'Your order is ready' }, () => ({ sent: true, sent_as: 'audio file', account_hash: 'x' })));
+    assert.equal(sent.tool, 'send_media');
+    assert.equal(sent.args.mimetype, 'audio/mpeg');
+    assert.equal(Buffer.from(sent.args.data, 'base64').toString(), 'mp3:Your order is ready');
+    assert.equal(JSON.parse(res.content[0].text).sent, true);
+
+    // send_media checks: exactly one of url/data, https only.
+    res = (await (await mcp({ jsonrpc: '2.0', id: 51, method: 'tools/call', params: { name: 'send_media', arguments: { phone: '923001234567', url: 'http://example.com/a.jpg' } } })).json()).result;
+    assert.equal(res.isError, true);
+  } finally {
+    delete globalThis.__wamAi;
+  }
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

@@ -27,6 +27,9 @@ stores only hashes of tokens.
 | `react_to_message` | Adds, changes or removes **our** emoji reaction on any message (`emoji: ""` removes it). `message_id` comes from `read_chat` |
 | `edit_message` | Rewrites one of **our own** messages (WhatsApp allows it for 15 minutes, text only, and shows "edited") |
 | `delete_message` | Deletes a message for everybody (our own, about 2 days) or only for us (`for_everyone: false`) |
+| `get_media` | The photo, voice note, audio, video or document of one message: a photo is shown to Claude, a voice note comes back as text (Cloudflare Workers AI speech-to-text), a video gives its preview picture, caption and length |
+| `send_media` | Sends a photo, video, audio file or document (from a public https link or small base64 data), with an optional caption |
+| `send_voice` | Sends spoken audio: text turned into speech (Workers AI text-to-speech; en, es, fr, zh, ja, ko, not Urdu) or an audio file from a link. It arrives as an audio file, not as a recorded voice-note bubble |
 | `check_unanswered` | Runs the unanswered check now; optionally posts the report to the group |
 | `get_result` | The result of a command that took longer than the wait (slow sends) |
 
@@ -65,6 +68,8 @@ No database needed: the relay keeps its data in one Cloudflare Durable Object (`
 inside the free plan's daily limits for a handful of PCs.
 
 1. Create a free Cloudflare account, then **Workers & Pages → Create → Import a repository** and pick this repository.
+   The Worker uses Workers AI (the `[ai]` binding in `wrangler.toml`) for voice-to-text and text-to-speech; it is
+   included in the free plan's daily allowance.
 2. Leave the settings as they are: Cloudflare reads `wrangler.toml` (name `wam-mcp-relay`) and deploys with
    `npx wrangler deploy`. Every push to `main` deploys again by itself.
 3. The relay's address is shown after the first deploy, e.g. `https://wam-mcp-relay.<your-subdomain>.workers.dev`.

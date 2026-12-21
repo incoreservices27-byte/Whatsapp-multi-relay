@@ -13,6 +13,8 @@ const SETTINGS = ['PRIVATE_NUMBERS', 'PUBLIC_URL', 'ALLOWED_REDIRECT_HOSTS', 'MA
 const HOUR = 3600 * 1000;
 
 function useSettings(env) {
+  // Workers AI (speech-to-text for voice notes, text-to-speech for send_voice): see lib/media.js.
+  globalThis.__wamAi = env.AI || null;
   // The shared relay code reads its settings from process.env (as on Vercel).
   globalThis.process ??= { env: {} };
   process.env ??= {};

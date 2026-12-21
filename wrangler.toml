@@ -14,5 +14,9 @@ class_name = "Relay"
 tag = "v1"
 new_sqlite_classes = ["Relay"]
 
+# Workers AI: voice notes to text (Whisper) and text to speech (MeloTTS), free within the daily allowance.
+[ai]
+binding = "AI"
+
 [observability]
 enabled = true
