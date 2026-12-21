@@ -1,0 +1,18 @@
+# Cloudflare Workers version of the relay (free plan). Deploy: connect this repository in Cloudflare
+# (Workers & Pages → Create → Import a repository), or run `npx wrangler deploy` here.
+name = "wam-mcp-relay"
+main = "worker/index.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+# SQLite-backed Durable Objects are the kind available on the free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+[observability]
+enabled = true

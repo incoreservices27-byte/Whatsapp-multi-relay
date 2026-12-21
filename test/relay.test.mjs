@@ -8,7 +8,11 @@ import { handle } from '../api/index.js';
 
 process.env.MONGODB_URI = 'memory'; // only checked for presence by /health
 // Set TEST_MONGODB_URI to run the same test against a real MongoDB.
-const store = process.env.TEST_MONGODB_URI ? mongoStore(process.env.TEST_MONGODB_URI, 'wam_relay_test_' + Date.now()) : memoryStore();
+// TEST_STORE=persisted runs the same test on the Cloudflare storage (lib/persisted-store.js) over SQLite.
+const { PersistedStore } = await import('../lib/persisted-store.js');
+const { sqliteForTests } = await import('./sqlite-adapter.mjs');
+const store = process.env.TEST_MONGODB_URI ? mongoStore(process.env.TEST_MONGODB_URI, 'wam_relay_test_' + Date.now())
+  : process.env.TEST_STORE === 'persisted' ? new PersistedStore(sqliteForTests()) : memoryStore();
 after(async () => { if (store.client) { await store.db?.dropDatabase().catch(() => {}); await store.client.close(); } });
 setStoreForTests(store);
 
@@ -53,7 +57,7 @@ test('metadata and 401 challenge', async () => {
 test('app checks in; OAuth flow with pasted token', async () => {
   const first = await appSync();
   assert.deepEqual(first.commands, []);
-  assert.equal(first.pollSeconds, 10);
+  assert.equal(first.pollSeconds, 15);
 
   // Bad redirect address is refused.
   let r = await call('/register', { method: 'POST', body: { redirect_uris: ['https://evil.example/cb'] } });

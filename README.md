@@ -58,7 +58,29 @@ save, then **Redeploy**. Remove a number (or the variable) and redeploy to show 
   Only people who can edit this Vercel project can. (Limit: someone who rebuilds or patches the app itself could make
   it lie about which number a result came from. The app enforces the list too, as a second guard.)
 
+## Deploy on Cloudflare Workers (free plan, recommended)
+
+No database needed: the relay keeps its data in one Cloudflare Durable Object (`worker/index.js`,
+`lib/persisted-store.js`). PCs check in every 15 s when idle and every 2 s while Claude is active, which stays well
+inside the free plan's daily limits for a handful of PCs.
+
+1. Create a free Cloudflare account, then **Workers & Pages → Create → Import a repository** and pick this repository.
+2. Leave the settings as they are: Cloudflare reads `wrangler.toml` (name `wam-mcp-relay`) and deploys with
+   `npx wrangler deploy`. Every push to `main` deploys again by itself.
+3. The relay's address is shown after the first deploy, e.g. `https://wam-mcp-relay.<your-subdomain>.workers.dev`.
+   Open `<address>/health`: it should show `"ok":true`.
+4. Optional: **Settings → Variables and Secrets → Add** `PRIVATE_NUMBERS` as a **Secret** (numbers hidden from AI).
+   Saving it redeploys.
+
+The app has the relay address built in, so the app needs a version with the new address; then add the Claude
+connector again with `<address>/mcp`.
+
+Test locally: `npx wrangler dev`, then `BASE=http://127.0.0.1:8787 node test/e2e-live.mjs`.
+
 ## Deploy on Vercel (free Hobby plan)
+
+Note: on the Hobby plan Vercel pauses the project when its monthly limits run out (4 hours of processor time),
+which a few PCs checking in all month can reach. Cloudflare (above) has no such monthly limit.
 
 1. Vercel → **Add New… → Project** → import this repository (`whatsapp-multi-relay`). Vercel deploys `main`, and
    every push to `main` deploys again by itself.
