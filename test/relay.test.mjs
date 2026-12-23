@@ -550,6 +550,27 @@ test('whatsapp v2: groups, search, chat actions, forward, labels, screen tools, 
   assert.equal(cmd.args.to_chat, 'Sara');
 });
 
+test('facebook v2: new tools only with facebook_v2, photo_urls refused for older apps, argument checks', async () => {
+  const accounts = [{ name: 'Page Admin', platform: 'facebook', status: 'connected', self_hash: 'fb:fb_1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'facebook_v2']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.9.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 101, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  await sync([], ['privacy_v1', 'media_v1', 'facebook_v1']);
+  assert.ok(!(await names()).includes('fb_inbox'));
+  assert.match((await call1('fb_create_post', { text: 'hi', photo_urls: ['https://x.example/a.jpg', 'https://x.example/b.jpg'] })).content[0].text, /needs the updated/);
+
+  await sync();
+  const offered = await names();
+  for (const n of ['fb_message_requests', 'fb_respond_message_request', 'fb_moderate_comment', 'fb_inbox', 'fb_inbox_reply', 'fb_schedule_post', 'fb_page_insights', 'fb_group_requests', 'fb_group_approve']) assert.ok(offered.includes(n), n);
+  assert.equal((await call1('fb_create_post', { photo_urls: ['http://x.example/a.jpg'] })).isError, true);            // https only
+  assert.equal((await call1('fb_create_post', { photo_urls: 'https://x.example/a.jpg' })).isError, true);             // must be a list
+  assert.equal((await call1('fb_schedule_post', { story: true, text: 'hi' })).isError, true);                          // story needs media
+  assert.match((await call1('fb_schedule_post', { text: 'hi', when: 'tomorrow 6pm' })).content[0].text, /YYYY-MM-DD/);
+  assert.equal((await call1('fb_group_requests', { group_url: 'https://www.facebook.com/incore' })).isError, true);
+  assert.equal((await call1('fb_moderate_comment', { post_url: 'https://www.facebook.com/x/posts/1', comment: 'scam', action: 'ban' })).isError, true);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

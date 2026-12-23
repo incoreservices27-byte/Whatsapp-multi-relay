@@ -1,6 +1,6 @@
 {
   "name": "wam-mcp-relay",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "Lets Claude (or any MCP client) control WhatsApp Multi Manager on a PC. The app polls this relay; nothing connects into the PC.",
   "type": "module",
