@@ -400,6 +400,48 @@ test('facebook: tools offered with facebook_v1, screenshots shown, writes dedupe
   assert.equal(res.isError, true);
 });
 
+test('instagram: tools offered with instagram_v1, post needs a photo, likes deduped, screenshots shown', async () => {
+  const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }, { name: 'Insta Shop', platform: 'instagram', status: 'connected', self_hash: 'instagram:ig_1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.5.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 70, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 71, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 72, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  await sync([], ['privacy_v1', 'media_v1', 'facebook_v1']);
+  let offered = await names();
+  assert.ok(offered.includes('fb_look') && !offered.some((n) => n.startsWith('ig_')));
+
+  await sync();
+  offered = await names();
+  for (const n of ['ig_look', 'ig_click', 'ig_list_chats', 'ig_send_message', 'ig_feed', 'ig_profile', 'ig_read_post', 'ig_create_post', 'ig_comment',
+    'ig_like', 'ig_save_post', 'ig_follow', 'ig_search', 'ig_notifications', 'ig_follow_requests', 'ig_respond_follow_request', 'ig_stories', 'ig_switch_account']) assert.ok(offered.includes(n), n);
+
+  // A post needs a photo; http links are refused.
+  assert.equal((await call1('ig_create_post', { text: 'hello' })).isError, true);
+  assert.equal((await call1('ig_create_post', { text: 'hello', photo_url: 'http://x.test/a.jpg' })).isError, true);
+  assert.equal((await call1('ig_send_message', { chat: '@ali' })).isError, true);
+
+  let res, cmd;
+  ({ res, cmd } = await run('ig_profile', { account: 'Insta Shop', username: 'incoreservices' }, () => ({ username: 'incoreservices', followers: '2.1K', follow_state: 'Follow', account_hash: 'instagram:ig_1' })));
+  assert.equal(cmd.tool, 'ig_profile');
+  assert.equal(JSON.parse(res.content[0].text).followers, '2.1K');
+
+  ({ res } = await run('ig_like', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/' }, () => ({ done: 'like', confirmed: true, account_hash: 'instagram:ig_1' })));
+  assert.equal(JSON.parse(res.content[0].text).confirmed, true);
+  res = await call1('ig_like', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/' });
+  assert.match(res.content[0].text, /already done/);
+
+  ({ res } = await run('ig_screenshot', { account: 'Insta Shop' }, () => ({ url: 'https://www.instagram.com/', image_base64: '/9j/BBBB', image_mime: 'image/jpeg', account_hash: 'instagram:ig_1' })));
+  assert.equal(res.content[1].type, 'image');
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

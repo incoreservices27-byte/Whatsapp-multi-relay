@@ -55,6 +55,23 @@ posts and comments count toward the daily limit. The Facebook interface should b
 | `fb_friend_requests`, `fb_respond_friend_request`, `fb_add_friend` | Friend requests |
 | `fb_switch_profile` | Switch between the personal profile and its Pages |
 
+### Instagram tools (app 4.5.0+, Instagram accounts)
+
+Instagram accounts work the same way (**+ Add Account → Instagram**), with the same shared tools (`ig_look`,
+`ig_screenshot`, `ig_open`, `ig_back`, `ig_scroll`, `ig_click`, `ig_type`, `ig_press_key`) and these ready-made ones:
+
+| Tool | What it does |
+|---|---|
+| `ig_list_chats`, `ig_read_chat`, `ig_send_message` | Direct: chats (primary / general / requests), messages, send (text or photo; to a chat or a @username) |
+| `ig_feed`, `ig_profile`, `ig_read_post` | Home feed; a profile (counts, bio, follow state, recent posts); a post with its comments |
+| `ig_create_post` | Post a photo (or a video, shared as a reel) with a caption |
+| `ig_comment`, `ig_like`, `ig_save_post` | Comment or reply to a comment; like / unlike; save / unsave |
+| `ig_follow` | Follow / unfollow |
+| `ig_search` | Accounts, hashtags and places; `#tag` opens the hashtag's posts |
+| `ig_notifications`, `ig_follow_requests`, `ig_respond_follow_request` | Notifications and follow requests |
+| `ig_stories` | Who has a story (seen or not), without watching it |
+| `ig_switch_account` | Switch between the Instagram accounts added to the login |
+
 `read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
 message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use
 up the daily message limit. Editing and deleting open the chat to use WhatsApp's own message menu, which marks the
