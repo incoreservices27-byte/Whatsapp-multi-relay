@@ -597,6 +597,72 @@ test('social v2: new Instagram / TikTok / LinkedIn tools and newer arguments onl
   assert.match((await call1('tt_upload_video', { account: 'TT', video_url: 'https://x.example/v.mp4', schedule_at: 'friday' })).content[0].text, /YYYY-MM-DD/);
 });
 
+test('making and posting: make_video with voice-over, video_id on posting tools, WhatsApp Status, joining groups', async () => {
+  const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }, { name: 'FB', platform: 'facebook', status: 'connected', self_hash: 'fb:1' },
+    { name: 'TT', platform: 'tiktok', status: 'connected', self_hash: 'tt:1' }, { name: 'LI', platform: 'linkedin', status: 'connected', self_hash: 'li:1' }];
+  const old = ['privacy_v1', 'media_v1', 'whatsapp_v2', 'facebook_v1', 'facebook_v2', 'tiktok_v1', 'tiktok_v2', 'linkedin_v1', 'linkedin_v2'];
+  const sync = (results = [], caps = [...old, 'video_v1', 'status_v1', 'groups_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.11.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 121, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 122, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 123, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+  const vid = 'vid_20261223-101500-ab12';
+
+  // An older app: none of it is offered, and video_id is refused instead of posting something else.
+  await sync([], old);
+  const before = await names();
+  for (const n of ['make_video', 'post_status', 'join_group', 'fb_join_group', 'li_join_group']) assert.ok(!before.includes(n), n);
+  assert.match((await call1('tt_upload_video', { account: 'TT', video_id: vid })).content[0].text, /video_id needs the updated/);
+  assert.match((await call1('send_media', { chat: 'Ali', video_id: vid })).content[0].text, /video_id needs the updated/);
+
+  await sync();
+  const offered = await names();
+  for (const n of ['make_video', 'list_videos', 'post_status', 'group_invite_info', 'join_group', 'leave_group', 'fb_join_group', 'li_join_group']) assert.ok(offered.includes(n), n);
+
+  globalThis.__wamAi = { run: async (model, input) => ({ audio: Buffer.from('mp3:' + input.prompt).toString('base64') }) };
+  try {
+    // The narration is spoken by the relay and sent with the scenes; the preview comes back as a picture.
+    const { cmd, res } = await run('make_video', { title: 'Ads', scenes: [{ text: 'Grow', narration: 'We bring customers' }, { text: 'Call now', background: '#16a34a' }] },
+      () => ({ video_id: vid, seconds: 6, image_base64: '/9j/AAAA', image_mime: 'image/jpeg' }));
+    assert.equal(cmd.args.narrations.length, 1);
+    assert.equal(cmd.args.narrations[0].scene, 0);
+    assert.equal(Buffer.from(cmd.args.narrations[0].data, 'base64').toString(), 'mp3:We bring customers');
+    assert.ok(res.content.some((c) => c.type === 'image'));
+    assert.match(res.content.find((c) => c.type === 'text').text, new RegExp(vid));
+  } finally { delete globalThis.__wamAi; }
+  assert.match((await call1('make_video', { scenes: [{}] })).content[0].text, /Scene 1 is empty/);
+  assert.match((await call1('make_video', { scenes: [{ text: 'x', image_url: 'http://x.example/a.jpg' }] })).content[0].text, /https/);
+  assert.match((await call1('make_video', { scenes: [{ text: 'x', duration: 'long' }] })).content[0].text, /scenes 1: duration must be a number/);
+  assert.match((await call1('make_video', { scenes: Array.from({ length: 5 }, () => ({ narration: 'x'.repeat(400) })) })).content[0].text, /at most 1500/);
+  assert.match((await call1('make_video', { scenes: [{ narration: 'hello' }] })).content[0].text, /Workers AI|Cloudflare/);
+
+  // video_id in posting tools.
+  assert.match((await call1('tt_upload_video', { account: 'TT', video_id: vid, video_url: 'https://x.example/v.mp4' })).content[0].text, /only one/);
+  assert.match((await call1('fb_create_post', { account: 'FB', video_id: 'my-video' })).content[0].text, /make_video or list_videos/);
+  const { cmd: sm } = await run('send_media', { chat: 'Ali', video_id: vid, caption: 'new ad' }, () => ({ sent: true }));
+  assert.equal(sm.args.video_id, vid);
+
+  // WhatsApp Status.
+  assert.match((await call1('post_status', {})).content[0].text, /Give text/);
+  assert.match((await call1('post_status', { text: 'hi', video_id: vid })).content[0].text, /caption, not text/);
+  const { cmd: st } = await run('post_status', { video_id: vid, caption: 'New offer' }, () => ({ posted: true }));
+  assert.equal(st.tool, 'post_status');
+
+  // Groups.
+  assert.match((await call1('join_group', { invite_link: 'https://example.com/abc' })).content[0].text, /chat\.whatsapp\.com/);
+  const { cmd: jg } = await run('join_group', { invite_link: 'https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQrStUv' }, () => ({ joined: true, group: 'Dubai Leads' }));
+  assert.equal(jg.tool, 'join_group');
+  assert.match((await call1('fb_join_group', { account: 'FB', group_url: 'https://example.com/x' })).content[0].text, /facebook\.com\/groups/);
+  assert.match((await call1('li_join_group', { account: 'LI', group_url: 'https://www.linkedin.com/company/x' })).content[0].text, /linkedin\.com\/groups/);
+  assert.match((await call1('fb_join_group', { account: 'FB', group_url: 'https://www.facebook.com/groups/abc', action: 'delete' })).content[0].text, /must be one of/);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

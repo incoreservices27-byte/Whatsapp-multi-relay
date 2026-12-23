@@ -47,6 +47,18 @@ stores only hashes of tokens.
 | `list_labels`, `set_label` | WhatsApp Business labels |
 | `wa_look`, `wa_screenshot`, `wa_scroll`, `wa_click`, `wa_type`, `wa_press_key` | The WhatsApp window like a person sees it, for anything else |
 
+### Making videos, WhatsApp Status and groups (app 4.11.0+)
+
+| Tool | What it does |
+|---|---|
+| `make_video` | Makes a short MP4 on the PC from scenes Claude writes: headline / caption text, photos (links), a voice-over per scene (Workers AI text-to-speech, subtitled), background music (a link). Vertical, square or landscape, up to 3 minutes. Answers with a preview picture and a `video_id` |
+| `list_videos` | The videos made (the newest 40 are kept on the PC) |
+| `video_id` | Accepted by `fb_create_post`, `fb_schedule_post`, `ig_create_post` (a reel), `tt_upload_video`, `li_create_post`, `send_media` and `post_status` |
+| `post_status` | Posts a WhatsApp Status: text, or a photo / video with a caption |
+| `group_invite_info`, `join_group`, `leave_group` | WhatsApp groups: what an invite link leads to, joining through it, leaving |
+| `fb_join_group` | Join (answering the group's questions), cancel a request, or leave a Facebook group |
+| `li_join_group` | Join or leave a LinkedIn group |
+
 ### Facebook tools (app 4.4.0+, Facebook accounts)
 
 Facebook accounts (added in the app with **+ Add Account → Facebook**) each have their own window and login. Claude
