@@ -507,6 +507,49 @@ test('linkedin: tools offered with linkedin_v1, argument checks, invitations ded
   assert.match((await call1('li_connect', { account: 'Sher LI', profile: 'ali-khan-1' })).content[0].text, /already done/);
 });
 
+test('whatsapp v2: groups, search, chat actions, forward, labels, screen tools, reply_to only on new apps', async () => {
+  const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'whatsapp_v2']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.8.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 95, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 96, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 97, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  // An older app: the new tools are not offered, and reply_to is refused instead of sending a plain message.
+  await sync([], ['privacy_v1', 'media_v1']);
+  assert.ok(!(await names()).includes('list_groups'));
+  assert.match((await call1('send_message', { chat: 'Ali', text: 'ok', reply_to: 'false_1@c.us_A' })).content[0].text, /updated WhatsApp Multi Manager/);
+
+  await sync();
+  const offered = await names();
+  for (const n of ['list_groups', 'group_info', 'search_messages', 'chat_action', 'forward_message', 'list_labels', 'set_label',
+    'wa_look', 'wa_screenshot', 'wa_scroll', 'wa_click', 'wa_type', 'wa_press_key']) assert.ok(offered.includes(n), n);
+
+  assert.equal((await call1('chat_action', { action: 'archive' })).isError, true);                       // which chat?
+  assert.equal((await call1('chat_action', { chat: 'Ali', action: 'delete' })).isError, true);           // not an action
+  assert.equal((await call1('forward_message', { chat: 'Ali', message_id: 'm1' })).isError, true);        // to where?
+
+  let { cmd, res } = await run('list_groups', { account: 'Sales' }, () => ({ account: 'Sales', groups: [{ group: 'Team', members: 5 }], account_hash: 'x' }));
+  assert.equal(cmd.tool, 'list_groups');
+  assert.equal(JSON.parse(res.content[0].text).groups[0].group, 'Team');
+
+  ({ cmd, res } = await run('send_message', { chat: 'Team', text: 'Hi @[Ali Raza]', reply_to: 'false_1@g.us_A' }, () => ({ sent: true, as_reply: true, account_hash: 'x' })));
+  assert.equal(cmd.args.reply_to, 'false_1@g.us_A');
+
+  // Forwarding the same message to two different chats is two messages; the same one twice is not.
+  ({ res } = await run('forward_message', { chat: 'Ali', message_id: 'm1', to_chat: 'Team' }, () => ({ forwarded: true, account_hash: 'x' })));
+  assert.equal(JSON.parse(res.content[0].text).forwarded, true);
+  assert.match((await call1('forward_message', { chat: 'Ali', message_id: 'm1', to_chat: 'Team' })).content[0].text, /already done/);
+  ({ cmd } = await run('forward_message', { chat: 'Ali', message_id: 'm1', to_chat: 'Sara' }, () => ({ forwarded: true, account_hash: 'x' })));
+  assert.equal(cmd.args.to_chat, 'Sara');
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');
