@@ -350,6 +350,56 @@ test('media: photos shown, voice notes transcribed, spoken text sent as audio', 
   }
 });
 
+test('facebook: tools offered with facebook_v1, screenshots shown, writes deduped, bad photo refused', async () => {
+  const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }, { name: 'Page Admin', platform: 'facebook', status: 'connected', self_hash: 'fb:fb_1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.4.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 60, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 61, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+
+  // An app without Facebook support is not offered the fb_ tools, and cannot call them.
+  await sync([], ['privacy_v1', 'media_v1']);
+  assert.ok(!(await names()).some((n) => n.startsWith('fb_')));
+  let res = (await (await mcp({ jsonrpc: '2.0', id: 62, method: 'tools/call', params: { name: 'fb_look', arguments: {} } })).json());
+  assert.ok(res.error || res.result?.isError);
+
+  await sync();
+  const offered = await names();
+  for (const n of ['fb_look', 'fb_click', 'fb_type', 'fb_send_message', 'fb_create_post', 'fb_comment', 'fb_react', 'fb_search', 'fb_switch_profile']) assert.ok(offered.includes(n), n);
+
+  // get_status shows which account is Facebook.
+  const st = JSON.parse((await (await mcp({ jsonrpc: '2.0', id: 63, method: 'tools/call', params: { name: 'get_status', arguments: {} } })).json()).result.content[0].text);
+  assert.equal(st.accounts.find((a) => a.name === 'Page Admin').platform, 'facebook');
+
+  // fb_look with a screenshot: Claude sees the picture.
+  let cmd;
+  ({ res, cmd } = await run('fb_look', { account: 'Page Admin', screenshot: true }, () => ({ url: 'https://www.facebook.com/', title: 'Facebook', elements: [{ n: 1, role: 'button', label: 'Like' }], image_base64: '/9j/AAAA', image_mime: 'image/jpeg', account_hash: 'fb:fb_1' })));
+  assert.equal(cmd.tool, 'fb_look');
+  assert.equal(res.content[1].type, 'image');
+  assert.equal(JSON.parse(res.content[0].text).elements[0].label, 'Like');
+  assert.ok(!res.content[0].text.includes('image_base64'));
+
+  // A Messenger message: done once; the same call again is not sent twice.
+  ({ res } = await run('fb_send_message', { account: 'Page Admin', chat: 'Ali Khan', text: 'Hello' }, () => ({ sent: true, confirmed: true, account_hash: 'fb:fb_1' })));
+  assert.equal(JSON.parse(res.content[0].text).sent, true);
+  res = (await (await mcp({ jsonrpc: '2.0', id: 64, method: 'tools/call', params: { name: 'fb_send_message', arguments: { account: 'Page Admin', chat: 'Ali Khan', text: 'Hello' } } })).json()).result;
+  assert.match(res.content[0].text, /already done/);
+
+  // Checks before anything reaches the PC.
+  res = (await (await mcp({ jsonrpc: '2.0', id: 65, method: 'tools/call', params: { name: 'fb_create_post', arguments: { text: 'x', photo_url: 'http://example.com/a.jpg' } } })).json()).result;
+  assert.equal(res.isError, true);
+  res = (await (await mcp({ jsonrpc: '2.0', id: 66, method: 'tools/call', params: { name: 'fb_create_post', arguments: {} } })).json()).result;
+  assert.equal(res.isError, true);
+  res = (await (await mcp({ jsonrpc: '2.0', id: 67, method: 'tools/call', params: { name: 'fb_react', arguments: { post_url: 'https://www.facebook.com/x/posts/1', reaction: 'dislike' } } })).json()).result;
+  assert.equal(res.isError, true);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

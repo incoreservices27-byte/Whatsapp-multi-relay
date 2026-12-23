@@ -33,6 +33,28 @@ stores only hashes of tokens.
 | `check_unanswered` | Runs the unanswered check now; optionally posts the report to the group |
 | `get_result` | The result of a command that took longer than the wait (slow sends) |
 
+### Facebook tools (app 4.4.0+, Facebook accounts)
+
+Facebook accounts (added in the app with **+ Add Account → Facebook**) each have their own window and login. Claude
+works in that window like a person: it opens pages, reads them, and clicks and types with real mouse and keyboard
+input. Reading is always allowed; anything that changes something needs **Allow sending messages**, and messages,
+posts and comments count toward the daily limit. The Facebook interface should be in English.
+
+| Tool | What it does |
+|---|---|
+| `fb_look` | What the window shows: address, visible text, and every button / link / box with a number (optional screenshot) |
+| `fb_screenshot` | A picture of the window |
+| `fb_open`, `fb_back`, `fb_scroll` | Open a facebook.com / messenger.com page, go back, scroll |
+| `fb_click`, `fb_type`, `fb_press_key` | Click an element (number from `fb_look` or its text), type text, press a key: anything a person can do |
+| `fb_list_chats`, `fb_read_chat`, `fb_send_message` | Messenger: chats, messages, send a message (optional photo; to a chat or a profile) |
+| `fb_feed`, `fb_read_post` | Posts from the feed or a profile / Page / group; one post with its comments |
+| `fb_create_post` | Post on the timeline, a Page or a group (optional photo) |
+| `fb_comment`, `fb_react` | Comment or reply to a comment; like / love / care / haha / wow / sad / angry |
+| `fb_search` | Search people, Pages, groups, posts, videos, events, Marketplace |
+| `fb_notifications` | Notifications |
+| `fb_friend_requests`, `fb_respond_friend_request`, `fb_add_friend` | Friend requests |
+| `fb_switch_profile` | Switch between the personal profile and its Pages |
+
 `read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
 message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use
 up the daily message limit. Editing and deleting open the chat to use WhatsApp's own message menu, which marks the
