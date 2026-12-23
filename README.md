@@ -89,6 +89,23 @@ TikTok accounts (**+ Add Account → TikTok**) have the same shared tools (`tt_l
 | `tt_notifications` | Activity: all, likes, comments, mentions or followers |
 | `tt_switch_account` | Switch between the TikTok accounts added to the login |
 
+### LinkedIn tools (app 4.7.0+, LinkedIn accounts)
+
+LinkedIn accounts (**+ Add Account → LinkedIn**) have the same shared tools (`li_look`, `li_screenshot`, `li_open`,
+`li_back`, `li_scroll`, `li_click`, `li_type`, `li_press_key`) and these ready-made ones:
+
+| Tool | What it does |
+|---|---|
+| `li_feed`, `li_read_post` | Home feed (promoted posts left out); a post with its comments |
+| `li_create_post` | Post text with an optional photo / video, as yourself or as a company Page you manage |
+| `li_comment`, `li_react`, `li_repost` | Comment or reply; like / celebrate / support / love / insightful / funny; repost (with or without your text) |
+| `li_list_chats`, `li_read_chat`, `li_send_message` | Messaging: conversations, messages, send (text or file; to a chat or a profile) |
+| `li_profile`, `li_company` | A person (headline, about, experience, education, buttons); a company Page's About |
+| `li_connect`, `li_invitations`, `li_respond_invitation` | Send an invitation (optional note); received invitations; accept / ignore |
+| `li_follow` | Follow / unfollow a person or a company Page |
+| `li_search`, `li_read_job` | People, companies, jobs, posts, groups; one job's full description |
+| `li_notifications` | Notifications with links |
+
 `read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
 message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use
 up the daily message limit. Editing and deleting open the chat to use WhatsApp's own message menu, which marks the

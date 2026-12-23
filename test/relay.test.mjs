@@ -469,6 +469,33 @@ test('tiktok: tools offered with tiktok_v1, upload needs a video, likes deduped'
   assert.match((await call1('tt_like', { account: 'TT Shop', video_url: 'https://www.tiktok.com/@a/video/1' })).content[0].text, /already done/);
 });
 
+test('linkedin: tools offered with linkedin_v1, argument checks, invitations deduped', async () => {
+  const accounts = [{ name: 'Sher LI', platform: 'linkedin', status: 'connected', self_hash: 'linkedin:li_1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1', 'tiktok_v1', 'linkedin_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.7.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 91, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 92, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  await sync([], ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1', 'tiktok_v1']);
+  assert.ok(!(await names()).some((n) => n.startsWith('li_')));
+  await sync();
+  const offered = await names();
+  for (const n of ['li_look', 'li_feed', 'li_read_post', 'li_create_post', 'li_comment', 'li_react', 'li_repost', 'li_list_chats', 'li_read_chat', 'li_send_message',
+    'li_profile', 'li_company', 'li_connect', 'li_invitations', 'li_respond_invitation', 'li_follow', 'li_search', 'li_read_job', 'li_notifications']) assert.ok(offered.includes(n), n);
+
+  assert.equal((await call1('li_follow', { account: 'Sher LI' })).isError, true);
+  assert.equal((await call1('li_create_post', { account: 'Sher LI' })).isError, true);
+  assert.equal((await call1('li_react', { post_url: 'https://www.linkedin.com/feed/update/urn:li:activity:1/', reaction: 'angry' })).isError, true);
+
+  const pending = mcp({ jsonrpc: '2.0', id: 93, method: 'tools/call', params: { name: 'li_connect', arguments: { account: 'Sher LI', profile: 'ali-khan-1' } } });
+  let got;
+  for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+  const cmd = got.commands[0];
+  assert.equal(cmd.tool, 'li_connect');
+  await sync([{ id: cmd.id, ok: true, result: { invited: true, account_hash: 'linkedin:li_1' } }]);
+  assert.equal(JSON.parse((await (await pending).json()).result.content[0].text).invited, true);
+  assert.match((await call1('li_connect', { account: 'Sher LI', profile: 'ali-khan-1' })).content[0].text, /already done/);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');
