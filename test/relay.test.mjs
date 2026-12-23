@@ -442,6 +442,33 @@ test('instagram: tools offered with instagram_v1, post needs a photo, likes dedu
   assert.equal(res.content[1].type, 'image');
 });
 
+test('tiktok: tools offered with tiktok_v1, upload needs a video, likes deduped', async () => {
+  const accounts = [{ name: 'TT Shop', platform: 'tiktok', status: 'connected', self_hash: 'tiktok:tt_1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1', 'tiktok_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.6.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 81, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 82, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  await sync([], ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1']);
+  assert.ok(!(await names()).some((n) => n.startsWith('tt_')));
+  await sync();
+  const offered = await names();
+  for (const n of ['tt_look', 'tt_click', 'tt_list_chats', 'tt_read_chat', 'tt_send_message', 'tt_feed', 'tt_profile', 'tt_read_video', 'tt_my_videos',
+    'tt_upload_video', 'tt_comment', 'tt_like', 'tt_save_video', 'tt_follow', 'tt_search', 'tt_notifications', 'tt_switch_account']) assert.ok(offered.includes(n), n);
+
+  assert.equal((await call1('tt_upload_video', { text: 'hi' })).isError, true);
+  assert.equal((await call1('tt_upload_video', { video_url: 'http://x.test/a.mp4' })).isError, true);
+  assert.equal((await call1('tt_comment', { video_url: 'https://www.tiktok.com/@a/video/1', text: 'x'.repeat(151) })).isError, true);
+
+  const pending = mcp({ jsonrpc: '2.0', id: 83, method: 'tools/call', params: { name: 'tt_like', arguments: { account: 'TT Shop', video_url: 'https://www.tiktok.com/@a/video/1' } } });
+  let got;
+  for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+  const cmd = got.commands[0];
+  assert.equal(cmd.tool, 'tt_like');
+  await sync([{ id: cmd.id, ok: true, result: { done: 'liked', confirmed: true, account_hash: 'tiktok:tt_1' } }]);
+  assert.equal(JSON.parse((await (await pending).json()).result.content[0].text).confirmed, true);
+  assert.match((await call1('tt_like', { account: 'TT Shop', video_url: 'https://www.tiktok.com/@a/video/1' })).content[0].text, /already done/);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

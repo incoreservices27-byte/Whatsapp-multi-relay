@@ -72,6 +72,23 @@ Instagram accounts work the same way (**+ Add Account → Instagram**), with the
 | `ig_stories` | Who has a story (seen or not), without watching it |
 | `ig_switch_account` | Switch between the Instagram accounts added to the login |
 
+### TikTok tools (app 4.6.0+, TikTok accounts)
+
+TikTok accounts (**+ Add Account → TikTok**) have the same shared tools (`tt_look`, `tt_screenshot`, `tt_open`,
+`tt_back`, `tt_scroll`, `tt_click`, `tt_type`, `tt_press_key`) and these ready-made ones:
+
+| Tool | What it does |
+|---|---|
+| `tt_list_chats`, `tt_read_chat`, `tt_send_message` | Messages: conversations, messages, send (to a chat or a @username) |
+| `tt_feed` | For You / Following / Friends / Explore videos with their counts |
+| `tt_profile`, `tt_read_video`, `tt_my_videos` | A profile (counts, bio, follow state, videos with views); a video with its comments; your own videos in TikTok Studio |
+| `tt_upload_video` | Post a video (public link or data, up to 250 MB) with a caption through TikTok Studio |
+| `tt_comment`, `tt_like`, `tt_save_video` | Comment or reply; like / unlike; add to / remove from Favorites |
+| `tt_follow` | Follow / unfollow |
+| `tt_search` | Accounts and videos (top, users or videos) |
+| `tt_notifications` | Activity: all, likes, comments, mentions or followers |
+| `tt_switch_account` | Switch between the TikTok accounts added to the login |
+
 `read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
 message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use
 up the daily message limit. Editing and deleting open the chat to use WhatsApp's own message menu, which marks the
