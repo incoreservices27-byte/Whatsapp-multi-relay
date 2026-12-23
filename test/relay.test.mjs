@@ -400,7 +400,7 @@ test('facebook: tools offered with facebook_v1, screenshots shown, writes dedupe
   assert.equal(res.isError, true);
 });
 
-test('instagram: tools offered with instagram_v1, post needs a photo, likes deduped, screenshots shown', async () => {
+test('instagram: tools offered with instagram_v1, post needs a photo, comments deduped, likes not, screenshots shown', async () => {
   const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }, { name: 'Insta Shop', platform: 'instagram', status: 'connected', self_hash: 'instagram:ig_1' }];
   const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.5.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
   const run = async (name, args, answer) => {
@@ -435,14 +435,19 @@ test('instagram: tools offered with instagram_v1, post needs a photo, likes dedu
 
   ({ res } = await run('ig_like', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/' }, () => ({ done: 'like', confirmed: true, account_hash: 'instagram:ig_1' })));
   assert.equal(JSON.parse(res.content[0].text).confirmed, true);
-  res = await call1('ig_like', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/' });
+  // A like is a toggle the app checks itself: asking again goes to the app (unlike → like must work).
+  ({ res } = await run('ig_like', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/' }, () => ({ already: true, state: 'liked', account_hash: 'instagram:ig_1' })));
+  assert.equal(JSON.parse(res.content[0].text).already, true);
+  // A comment is still sent only once.
+  ({ res } = await run('ig_comment', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/', text: 'Nice!' }, () => ({ commented: true, confirmed: true, account_hash: 'instagram:ig_1' })));
+  res = await call1('ig_comment', { account: 'Insta Shop', post_url: 'https://www.instagram.com/p/ABC/', text: 'Nice!' });
   assert.match(res.content[0].text, /already done/);
 
   ({ res } = await run('ig_screenshot', { account: 'Insta Shop' }, () => ({ url: 'https://www.instagram.com/', image_base64: '/9j/BBBB', image_mime: 'image/jpeg', account_hash: 'instagram:ig_1' })));
   assert.equal(res.content[1].type, 'image');
 });
 
-test('tiktok: tools offered with tiktok_v1, upload needs a video, likes deduped', async () => {
+test('tiktok: tools offered with tiktok_v1, upload needs a video, likes reach the app again', async () => {
   const accounts = [{ name: 'TT Shop', platform: 'tiktok', status: 'connected', self_hash: 'tiktok:tt_1' }];
   const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'facebook_v1', 'instagram_v1', 'tiktok_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.6.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
   const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 81, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
@@ -466,7 +471,13 @@ test('tiktok: tools offered with tiktok_v1, upload needs a video, likes deduped'
   assert.equal(cmd.tool, 'tt_like');
   await sync([{ id: cmd.id, ok: true, result: { done: 'liked', confirmed: true, account_hash: 'tiktok:tt_1' } }]);
   assert.equal(JSON.parse((await (await pending).json()).result.content[0].text).confirmed, true);
-  assert.match((await call1('tt_like', { account: 'TT Shop', video_url: 'https://www.tiktok.com/@a/video/1' })).content[0].text, /already done/);
+  // Toggles are not blocked as repeats (the app checks the like's state); a second like reaches the app.
+  const again = mcp({ jsonrpc: '2.0', id: 84, method: 'tools/call', params: { name: 'tt_like', arguments: { account: 'TT Shop', video_url: 'https://www.tiktok.com/@a/video/1' } } });
+  let got2;
+  for (let i = 0; i < 30 && !got2?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got2 = await sync(); }
+  assert.equal(got2.commands[0].tool, 'tt_like');
+  await sync([{ id: got2.commands[0].id, ok: true, result: { already: true, state: 'liked', account_hash: 'tiktok:tt_1' } }]);
+  assert.equal(JSON.parse((await (await again).json()).result.content[0].text).already, true);
 });
 
 test('linkedin: tools offered with linkedin_v1, argument checks, invitations deduped', async () => {
