@@ -33,6 +33,20 @@ stores only hashes of tokens.
 | `check_unanswered` | Runs the unanswered check now; optionally posts the report to the group |
 | `get_result` | The result of a command that took longer than the wait (slow sends) |
 
+#### More WhatsApp tools (app 4.8.0+)
+
+| Tool | What it does |
+|---|---|
+| `send_message` / `send_media` `reply_to` | Answer one message as a quoted reply (`message_id` from `read_chat`) |
+| `send_message` tags | In a group, `@[Name]` or `@+923001234567` tags a member, `@[everyone]` tags all |
+| `read_chat` `before_message_id` | Page back through older messages |
+| `list_groups`, `group_info` | Groups of a number; one group's description, admins and members |
+| `search_messages` | Messages containing a text, in all chats or one |
+| `chat_action` | Archive / unarchive, pin / unpin, mute / unmute, mark read / unread |
+| `forward_message` | Forward a message to an existing chat (counts toward the daily limit) |
+| `list_labels`, `set_label` | WhatsApp Business labels |
+| `wa_look`, `wa_screenshot`, `wa_scroll`, `wa_click`, `wa_type`, `wa_press_key` | The WhatsApp window like a person sees it, for anything else |
+
 ### Facebook tools (app 4.4.0+, Facebook accounts)
 
 Facebook accounts (added in the app with **+ Add Account → Facebook**) each have their own window and login. Claude
@@ -54,6 +68,13 @@ posts and comments count toward the daily limit. The Facebook interface should b
 | `fb_notifications` | Notifications |
 | `fb_friend_requests`, `fb_respond_friend_request`, `fb_add_friend` | Friend requests |
 | `fb_switch_profile` | Switch between the personal profile and its Pages |
+| `fb_message_requests`, `fb_respond_message_request` | Messenger message requests (or spam); accept / delete (app 4.9.0+) |
+| `fb_moderate_comment` | Hide, unhide or delete one comment (app 4.9.0+) |
+| `fb_inbox`, `fb_inbox_reply` | Meta Business Suite inbox: Messenger, Instagram DMs and comments in one place (app 4.9.0+) |
+| `fb_schedule_post` | Business Suite composer: post or story to the Page and / or Instagram, now or later (app 4.9.0+) |
+| `fb_page_insights` | Business Suite insights of the Page (app 4.9.0+) |
+| `fb_group_requests`, `fb_group_approve` | Group admin: member requests and pending posts (app 4.9.0+) |
+| `fb_create_post` `photo_urls` | Several photos in one post (app 4.9.0+) |
 
 ### Instagram tools (app 4.5.0+, Instagram accounts)
 
@@ -70,6 +91,11 @@ Instagram accounts work the same way (**+ Add Account → Instagram**), with the
 | `ig_search` | Accounts, hashtags and places; `#tag` opens the hashtag's posts |
 | `ig_notifications`, `ig_follow_requests`, `ig_respond_follow_request` | Notifications and follow requests |
 | `ig_stories` | Who has a story (seen or not), without watching it |
+| `ig_create_post` `photo_urls` | Carousel of up to 10 photos / videos (app 4.10.0+) |
+| `ig_respond_message_request` | Accept / delete a message request (`ig_list_chats` folder `requests` lists them) (app 4.10.0+) |
+| `ig_manage_post` | Own post: edit caption, delete, archive, comments off / on, hide / show likes (app 4.10.0+) |
+| `ig_comment_action` | Like / unlike, delete, pin / unpin a comment (app 4.10.0+) |
+| `ig_followers` | Followers / following lists (app 4.10.0+) |
 | `ig_switch_account` | Switch between the Instagram accounts added to the login |
 
 ### TikTok tools (app 4.6.0+, TikTok accounts)
@@ -88,6 +114,9 @@ TikTok accounts (**+ Add Account → TikTok**) have the same shared tools (`tt_l
 | `tt_search` | Accounts and videos (top, users or videos) |
 | `tt_notifications` | Activity: all, likes, comments, mentions or followers |
 | `tt_switch_account` | Switch between the TikTok accounts added to the login |
+| `tt_upload_video` options | `privacy`, `allow_comments`, `schedule_at` (app 4.10.0+) |
+| `tt_studio_comments`, `tt_analytics` | TikTok Studio's comment manager and analytics (app 4.10.0+) |
+| `tt_message_requests`, `tt_respond_message_request` | Message requests; accept / delete (app 4.10.0+) |
 
 ### LinkedIn tools (app 4.7.0+, LinkedIn accounts)
 
@@ -105,6 +134,11 @@ LinkedIn accounts (**+ Add Account → LinkedIn**) have the same shared tools (`
 | `li_follow` | Follow / unfollow a person or a company Page |
 | `li_search`, `li_read_job` | People, companies, jobs, posts, groups; one job's full description |
 | `li_notifications` | Notifications with links |
+| `li_feed` `from` | One person's or Page's recent posts (app 4.10.0+) |
+| `li_create_post` options | `photo_urls`, `document_url` (PDF carousel), `visibility`, `when` (scheduled) (app 4.10.0+) |
+| `li_comment` / `li_react` `as_page` | Comment or react as a company Page you administer (app 4.10.0+) |
+| `li_page_admin` | A Page's dashboard, analytics, followers, visitors, activity, posts (app 4.10.0+) |
+| `li_sent_invitations`, `li_withdraw_invitation` | Sent invitations; take one back (app 4.10.0+) |
 
 `read_chat` returns `chat_id` (the chat's name, which is what every tool takes as `chat`) and a `message_id` for every
 message; the three message tools use that id. They follow the same **Allow sending messages** switch but do not use

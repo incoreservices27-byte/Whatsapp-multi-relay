@@ -571,6 +571,32 @@ test('facebook v2: new tools only with facebook_v2, photo_urls refused for older
   assert.equal((await call1('fb_moderate_comment', { post_url: 'https://www.facebook.com/x/posts/1', comment: 'scam', action: 'ban' })).isError, true);
 });
 
+test('social v2: new Instagram / TikTok / LinkedIn tools and newer arguments only for the updated app', async () => {
+  const accounts = [{ name: 'IG', platform: 'instagram', status: 'connected', self_hash: 'ig:1' }, { name: 'TT', platform: 'tiktok', status: 'connected', self_hash: 'tt:1' }, { name: 'LI', platform: 'linkedin', status: 'connected', self_hash: 'li:1' }];
+  const v1 = ['privacy_v1', 'media_v1', 'instagram_v1', 'tiktok_v1', 'linkedin_v1'];
+  const sync = (results = [], caps = [...v1, 'instagram_v2', 'tiktok_v2', 'linkedin_v2']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.10.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 111, method: 'tools/list' })).json()).result.tools.map((t) => t.name);
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 112, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+  await sync([], v1);
+  const old = await names();
+  assert.ok(!old.includes('ig_followers') && !old.includes('tt_analytics') && !old.includes('li_page_admin'));
+  // An older app would ignore these and post / read something else, so the relay refuses them.
+  assert.match((await call1('tt_upload_video', { account: 'TT', video_url: 'https://x.example/v.mp4', privacy: 'only_me' })).content[0].text, /privacy needs the updated/);
+  assert.match((await call1('li_feed', { account: 'LI', from: 'https://www.linkedin.com/in/ali' })).content[0].text, /from needs the updated/);
+  assert.match((await call1('li_comment', { account: 'LI', post_url: 'https://www.linkedin.com/feed/update/urn:li:activity:1/', text: 'hi', as_page: 'Incore' })).content[0].text, /as_page needs the updated/);
+
+  await sync();
+  const offered = await names();
+  for (const n of ['ig_respond_message_request', 'ig_manage_post', 'ig_comment_action', 'ig_followers', 'tt_studio_comments', 'tt_analytics', 'tt_message_requests',
+    'tt_respond_message_request', 'li_page_admin', 'li_sent_invitations', 'li_withdraw_invitation']) assert.ok(offered.includes(n), n);
+  assert.equal((await call1('ig_create_post', { account: 'IG', photo_urls: ['https://x.example/1.jpg', 'http://x.example/2.jpg'] })).isError, true);
+  assert.match((await call1('ig_manage_post', { account: 'IG', post_url: 'https://www.instagram.com/p/X/', action: 'edit_caption' })).content[0].text, /text/);
+  assert.match((await call1('li_create_post', { account: 'LI', text: 'hi', when: '2026-12-30 10:10' })).content[0].text, /00, 15, 30 or 45/);
+  assert.equal((await call1('li_create_post', { account: 'LI', document_url: 'https://x.example/a.pdf', photo_url: 'https://x.example/a.jpg' })).isError, true);
+  assert.match((await call1('tt_upload_video', { account: 'TT', video_url: 'https://x.example/v.mp4', schedule_at: 'friday' })).content[0].text, /YYYY-MM-DD/);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');
