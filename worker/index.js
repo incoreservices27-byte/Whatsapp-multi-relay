@@ -6,7 +6,7 @@
 // PUBLIC_URL (optional, for a custom domain), ALLOWED_REDIRECT_HOSTS, MAX_DEVICES (optional).
 
 import { DurableObject } from 'cloudflare:workers';
-import { route } from '../lib/router.js';
+import { route, bodyLimitRefusal } from '../lib/router.js';
 import { PersistedStore } from '../lib/persisted-store.js';
 
 const SETTINGS = ['PRIVATE_NUMBERS', 'PUBLIC_URL', 'ALLOWED_REDIRECT_HOSTS', 'MAX_DEVICES'];
@@ -48,6 +48,10 @@ export class Relay extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    // A body that says it is too large is refused here, before it reaches the Durable Object (which reads every body
+    // with the same limits as it streams in, for clients that leave Content-Length out).
+    const refusal = bodyLimitRefusal(request);
+    if (refusal) return refusal;
     return env.RELAY.get(env.RELAY.idFromName('main')).fetch(request);
   },
 };

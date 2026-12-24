@@ -732,6 +732,143 @@ test('pictures, files, edits and active status: offered only to the updated app,
   assert.equal(cm.tool, 'li_chat_media');
 });
 
+test('size limits: request bodies, redirect addresses, snapshots, new clients', async () => {
+  // A body over the limit is refused, whether Content-Length says so or not.
+  let r = await call('/register', { method: 'POST', body: { redirect_uris: ['http://localhost:1/cb'], client_name: 'x'.repeat(20000) } });
+  assert.equal(r.status, 413);
+  r = await handle(new Request(`${BASE}/api/index?__p=%2Fdevice%2Fsync`, { method: 'POST', headers: { ...appAuth, 'content-type': 'application/json', 'content-length': String(13 * 1024 * 1024) }, body: '{}' }));
+  assert.equal(r.status, 413);
+  // Streamed in without Content-Length: stopped at the limit.
+  const big = new ReadableStream({ start(c) { for (let i = 0; i < 40; i++) c.enqueue(new TextEncoder().encode('x'.repeat(1024))); c.close(); } });
+  r = await handle(new Request(`${BASE}/api/index?__p=%2Ftoken`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big, duplex: 'half' }));
+  assert.equal(r.status, 413);
+  r = await mcp({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'x'.repeat(5 * 1024 * 1024) } });
+  assert.equal(r.status, 413);
+
+  // Redirect addresses: 5 at most, 2 KB each.
+  r = await call('/register', { method: 'POST', body: { redirect_uris: ['http://localhost:1/' + 'a'.repeat(3000)] } });
+  assert.equal(r.status, 400);
+  r = await call('/register', { method: 'POST', body: { redirect_uris: Array.from({ length: 6 }, (_, i) => `http://localhost:${i + 1}/cb`) } });
+  assert.equal(r.status, 400);
+
+  // A status over 64 KB is not kept (the last one stays) and the check-in still works.
+  const id = createHash('sha256').update(appToken).digest('hex');
+  const before = JSON.stringify((await store.getDevice(id)).snapshot);
+  r = await call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.12.0', snapshot: { accounts: [], junk: 'j'.repeat(70 * 1024) } } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).warning, 'snapshot-too-large');
+  assert.equal(JSON.stringify((await store.getDevice(id)).snapshot), before);
+
+  // New OAuth clients and new PCs are limited per hour.
+  const { NEW_CLIENTS_PER_HOUR } = await import('../lib/oauth.js');
+  const statuses = [];
+  for (let i = 0; i < NEW_CLIENTS_PER_HOUR + 2; i++) statuses.push((await call('/register', { method: 'POST', body: { redirect_uris: ['http://localhost:9/cb'] } })).status);
+  assert.ok(statuses.includes(429));
+  const { NEW_DEVICES_PER_HOUR } = await import('../lib/device.js');
+  const devices = [];
+  for (let i = 0; i < NEW_DEVICES_PER_HOUR + 2; i++) {
+    devices.push((await call('/device/sync', { method: 'POST', headers: { authorization: 'Bearer wam_' + randomBytes(32).toString('base64url') }, body: {} })).status);
+  }
+  assert.ok(devices.includes(429));
+  // A PC that already exists is never refused.
+  assert.equal((await call('/device/sync', { method: 'POST', headers: appAuth, body: {} })).status, 200);
+});
+
+test('hidden numbers: each PC gets only its own fingerprints; account-less tools and errors', async () => {
+  const { selfHash, PRIVACY_SENTINEL } = await import('../lib/privacy.js');
+  const hidden = selfHash('923001111111');
+  process.env.PRIVATE_NUMBERS = '923001111111, 923005555555';
+  const caps = ['privacy_v1', 'media_v1', 'video_v1', 'picture_v1', 'files_v1', 'message_react', 'facebook_v1', 'facebook_v2'];
+  const visible = [{ name: 'Sales', status: 'connected', self_hash: selfHash('923002222222') }];
+  const sync = (accounts, results = []) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.13.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 140, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(visible); }
+    const cmd = got.commands[0];
+    await sync(visible, [{ id: cmd.id, ...answer }]);
+    return (await (await pending).json()).result;
+  };
+  try {
+    // Anyone else's token learns nothing but "numbers are hidden".
+    const stranger = await (await call('/device/sync', { method: 'POST', headers: { authorization: 'Bearer wam_' + 's'.repeat(43) }, body: { snapshot: { accounts: visible } } })).json();
+    if (stranger.ok) assert.deepEqual(stranger.privateHashes, [PRIVACY_SENTINEL]);
+    // This PC: its own hidden number's fingerprint (the other hidden number's never) ...
+    let s = await sync([...visible, { name: 'Private', status: 'connected', self_hash: hidden }]);
+    assert.deepEqual(s.privateHashes.sort(), [hidden, PRIVACY_SENTINEL].sort());
+    // ... and still once the app leaves that number out of its status.
+    s = await sync(visible);
+    assert.deepEqual(s.privateHashes.sort(), [hidden, PRIVACY_SENTINEL].sort());
+    assert.ok(!s.privateHashes.includes(selfHash('923005555555')));
+
+    // Tools that use no account work (the app sends no account_hash for them).
+    let res = await run('make_picture', { text: 'Sale' }, { ok: true, result: { picture_id: 'pic_20261224-101010-abcd', account_hash: null } });
+    assert.ok(!res.isError, res.content[0].text);
+    assert.match(res.content[0].text, /pic_20261224-101010-abcd/);
+    assert.doesNotMatch(res.content[0].text, /account_hash/);
+    res = await run('list_videos', {}, { ok: true, result: { videos: [] } });
+    assert.ok(!res.isError);
+
+    // An error about a hidden number reads like a missing account; other errors lose their fingerprints.
+    res = await run('list_chats', {}, { ok: false, error: 'Account "Private" is not ready', result: { account: 'Private', account_hash: hidden } });
+    assert.equal(res.isError, true);
+    assert.doesNotMatch(JSON.stringify(res), /Private|Account \"/);
+    res = await run('list_chats', { account: 'Sales' }, { ok: false, error: 'WhatsApp is loading', result: { account: 'Sales', account_hash: visible[0].self_hash, step: 2 } });
+    assert.equal(res.isError, true);
+    assert.match(res.content[0].text, /WhatsApp is loading/);
+    assert.doesNotMatch(res.content[0].text, /account_hash/);
+  } finally {
+    delete process.env.PRIVATE_NUMBERS;
+  }
+});
+
+test('repeats: react, remove, react again is done three times; a spoken message is joined before speaking', async () => {
+  const accounts = [{ name: 'Sales', status: 'connected', self_hash: 'x' }, { name: 'FB', platform: 'facebook', status: 'connected', self_hash: 'fb:1' }];
+  const sync = (results = [], caps = ['privacy_v1', 'media_v1', 'message_react', 'facebook_v1', 'facebook_v2', 'video_v1']) =>
+    call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.13.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer = { ok: true, result: { done: true } }) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 150, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 20 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    if (got?.commands?.length) await sync([{ id: got.commands[0].id, ...answer }]);
+    return { reached: !!got?.commands?.length, res: (await (await pending).json()).result };
+  };
+  await sync();
+  const react = (emoji) => run('react_to_message', { chat: 'Repeat test', message_id: 'false_1@c.us_R', emoji });
+  assert.equal((await react('👍')).reached, true);
+  assert.equal((await react('')).reached, true);
+  const third = await react('👍');
+  assert.equal(third.reached, true);
+  assert.doesNotMatch(third.res.content[0].text, /already done/);
+  // A plain retry is still joined.
+  const retry = await react('👍');
+  assert.equal(retry.reached, false);
+  assert.match(retry.res.content[0].text, /already done/);
+
+  // send_voice: the same words in the same language are joined without making the speech again.
+  let spoken = 0;
+  globalThis.__wamAi = { run: async (model, input) => { spoken++; return { audio: Buffer.from(`mp3:${spoken}:${input.prompt}`).toString('base64') }; } };
+  try {
+    const voice = (language) => run('send_voice', { phone: '923001234567', text: 'See you at five', ...(language ? { language } : {}) }, { ok: true, result: { sent: true, account_hash: 'x' } });
+    assert.equal((await voice()).reached, true);
+    const again = await voice();
+    assert.equal(again.reached, false);
+    assert.match(again.res.content[0].text, /already done/);
+    assert.equal(spoken, 1);
+    assert.equal((await voice('fr')).reached, true);
+    assert.equal(spoken, 2);
+  } finally { delete globalThis.__wamAi; }
+
+  // photo_data over 1.5 MB is refused before anything is queued; ids in photo_urls need the newer app.
+  let res = (await (await mcp({ jsonrpc: '2.0', id: 151, method: 'tools/call', params: { name: 'fb_send_message', arguments: { account: 'FB', chat: 'Ali', photo_data: 'A'.repeat(1_600_000) } } })).json()).result;
+  assert.equal(res.isError, true);
+  assert.match(res.content[0].text, /photo_data is too long/);
+  res = (await (await mcp({ jsonrpc: '2.0', id: 152, method: 'tools/call', params: { name: 'fb_create_post', arguments: { account: 'FB', photo_urls: ['pic_20261224-101010-abcd', 'https://x.example/a.jpg'] } } })).json()).result;
+  assert.equal(res.isError, true);
+  assert.match(res.content[0].text, /picture_ids in photo_urls need the updated/);
+  assert.equal((await sync()).commands.length, 0);
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');

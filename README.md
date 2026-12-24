@@ -219,7 +219,7 @@ which a few PCs checking in all month can reach. Cloudflare (above) has no such 
 MongoDB Atlas must accept connections from Vercel: Atlas → *Network Access* → `0.0.0.0/0` (Railway already needs
 the same). The relay uses its own database, `wam_mcp_relay`, and never touches the dashboard's data.
 
-Optional variables: `MONGODB_DB` (database name), `PUBLIC_URL` (if you use your own domain), `MAX_DEVICES` (default 1000),
+Optional variables: `MONGODB_DB` (database name), `PUBLIC_URL` (if you use your own domain), `MAX_DEVICES` (default 50),
 `ALLOWED_REDIRECT_HOSTS` (extra OAuth callback hosts, comma separated).
 
 ## Connect Claude
