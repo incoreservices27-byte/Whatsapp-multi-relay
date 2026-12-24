@@ -245,3 +245,14 @@ Vercel's Hobby plan is for personal, non-commercial use.
 npm install
 npm test   # in-memory store; set TEST_MONGODB_URI to run the same test against a real MongoDB
 ```
+
+## Pictures, reading files, editing messages and active status (app 4.12.0+)
+
+- `make_picture` designs a picture post on the PC (headline, caption, a photo, a logo, a footer band, a watermark) and answers
+  with the picture and a `picture_id`. `picture_id` works wherever `video_id` does (posts, scheduled posts, web messages,
+  `send_media`, `post_status`), and `photo_urls` take picture / video ids for carousels.
+- `read_file` reads a picture or a document (PDF, Word, PowerPoint, Excel words, text) from a link; scanned PDFs come back
+  as pictures of their first pages. `get_media` now reads WhatsApp documents the same way.
+- `fb_chat_media`, `ig_chat_media`, `li_chat_media`, `tt_chat_media` list the pictures and files in a chat, for `read_file`.
+- `fb_edit_message`, `ig_edit_message`, `li_edit_message` edit one of your own recent messages (TikTok has no editing).
+- `active_status` (WhatsApp's last seen and online) and `fb_`, `ig_`, `li_`, `tt_active_status` show or turn active status on / off.

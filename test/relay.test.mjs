@@ -663,6 +663,75 @@ test('making and posting: make_video with voice-over, video_id on posting tools,
   assert.match((await call1('fb_join_group', { account: 'FB', group_url: 'https://www.facebook.com/groups/abc', action: 'delete' })).content[0].text, /must be one of/);
 });
 
+test('pictures, files, edits and active status: offered only to the updated app, checked, answered with pictures', async () => {
+  const accounts = [{ name: 'Sales', platform: 'whatsapp', status: 'connected', self_hash: 'x' }, { name: 'FB', platform: 'facebook', status: 'connected', self_hash: 'fb:1' },
+    { name: 'IG', platform: 'instagram', status: 'connected', self_hash: 'ig:1' }, { name: 'TT', platform: 'tiktok', status: 'connected', self_hash: 'tt:1' },
+    { name: 'LI', platform: 'linkedin', status: 'connected', self_hash: 'li:1' }];
+  const old = ['privacy_v1', 'media_v1', 'whatsapp_v2', 'facebook_v1', 'facebook_v2', 'instagram_v1', 'instagram_v2', 'tiktok_v1', 'tiktok_v2', 'linkedin_v1', 'linkedin_v2', 'video_v1', 'status_v1', 'groups_v1'];
+  const sync = (results = [], caps = [...old, 'picture_v1', 'files_v1', 'presence_v1', 'webedit_v1']) => call('/device/sync', { method: 'POST', headers: appAuth, body: { appVersion: '4.12.0', snapshot: { capabilities: caps, accounts }, results } }).then((r) => r.json());
+  const run = async (name, args, answer) => {
+    const pending = mcp({ jsonrpc: '2.0', id: 131, method: 'tools/call', params: { name, arguments: args } });
+    let got;
+    for (let i = 0; i < 30 && !got?.commands?.length; i++) { await new Promise((r) => setTimeout(r, 100)); got = await sync(); }
+    const cmd = got.commands[0];
+    await sync([{ id: cmd.id, ok: true, result: answer(cmd) }]);
+    return { cmd, res: (await (await pending).json()).result };
+  };
+  const names = async () => (await (await mcp({ jsonrpc: '2.0', id: 132, method: 'tools/list' })).json()).result.tools;
+  const call1 = async (name, args) => (await (await mcp({ jsonrpc: '2.0', id: 133, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+  const pic = 'pic_20261224-101500-cd34';
+  const fresh = ['make_picture', 'read_file', 'active_status', 'fb_edit_message', 'ig_edit_message', 'li_edit_message', 'fb_active_status', 'ig_active_status', 'li_active_status', 'tt_active_status', 'fb_chat_media', 'ig_chat_media', 'li_chat_media', 'tt_chat_media'];
+
+  await sync([], old);
+  const before = (await names()).map((t) => t.name);
+  for (const n of fresh) assert.ok(!before.includes(n), n);
+  assert.ok(!before.includes('tt_edit_message'));
+  assert.match((await call1('fb_create_post', { account: 'FB', picture_id: pic })).content[0].text, /picture_id needs the updated/);
+
+  await sync();
+  const tools = await names();
+  for (const n of fresh) assert.ok(tools.some((t) => t.name === n), n);
+  for (const n of ['fb_create_post', 'ig_create_post', 'li_create_post', 'send_media', 'post_status', 'ig_send_message'])
+    assert.ok(tools.find((t) => t.name === n).inputSchema.properties.picture_id, n);
+
+  // make_picture: the picture comes back to look at.
+  assert.match((await call1('make_picture', {})).content[0].text, /empty/);
+  assert.match((await call1('make_picture', { text: 'Sale', logo_url: 'http://x.example/l.png' })).content[0].text, /https/);
+  const { res: mp } = await run('make_picture', { text: '50% off', footer: 'Call 0300' }, () => ({ picture_id: pic, image_base64: '/9j/BBBB', image_mime: 'image/jpeg' }));
+  assert.ok(mp.content.some((c) => c.type === 'image' && c.data === '/9j/BBBB'));
+
+  // picture_id in posts, carousels of ids, WhatsApp media and Status.
+  assert.match((await call1('ig_create_post', { account: 'IG', picture_id: 'pic-1' })).content[0].text, /make_picture/);
+  assert.match((await call1('ig_create_post', { account: 'IG', picture_id: pic, photo_url: 'https://x.example/a.jpg' })).content[0].text, /only one/);
+  const { cmd: car } = await run('ig_create_post', { account: 'IG', text: 'New', photo_urls: [pic, 'https://x.example/b.jpg'] }, () => ({ posted: true }));
+  assert.deepEqual(car.args.photo_urls, [pic, 'https://x.example/b.jpg']);
+  assert.match((await call1('send_media', { chat: 'Ali', picture_id: pic, url: 'https://x.example/a.jpg' })).content[0].text, /exactly one/);
+  const { cmd: sm } = await run('send_media', { chat: 'Ali', picture_id: pic }, () => ({ sent: true }));
+  assert.equal(sm.args.picture_id, pic);
+  const { cmd: st } = await run('post_status', { picture_id: pic, caption: 'Today only' }, () => ({ posted: true }));
+  assert.equal(st.args.picture_id, pic);
+
+  // read_file: text, and the pages of a scanned PDF as pictures.
+  assert.match((await call1('read_file', {})).content[0].text, /exactly one/);
+  const { res: rf } = await run('read_file', { url: 'https://x.example/menu.pdf' }, () => ({ read_as: 'pdf', pages: 2, text: '', images: [{ data: 'iVBO', mime: 'image/png' }] }));
+  assert.equal(rf.content.filter((c) => c.type === 'image').length, 1);
+  assert.match(rf.content[0].text, /pictures_attached/);
+
+  // WhatsApp documents read on the PC.
+  const { res: gm } = await run('get_media', { chat: 'Ali', message_id: 'm1' }, () => ({ kind: 'document', mimetype: 'application/pdf', filename: 'quote.pdf', read_as: 'pdf', pages: 1, text: 'Total: 25,000' }));
+  assert.match(gm.content[0].text, /Total: 25,000/);
+
+  // Editing and active status.
+  assert.match((await call1('fb_edit_message', { account: 'FB', chat: 'Sara', old_text: 'hi', new_text: 'hi' })).content[0].text, /same as old_text/);
+  const { cmd: ed } = await run('ig_edit_message', { account: 'IG', chat: 'Sara', old_text: 'See you at 5', new_text: 'See you at 6' }, () => ({ edited: true }));
+  assert.equal(ed.args.new_text, 'See you at 6');
+  assert.match((await call1('tt_active_status', { account: 'TT', action: 'pause' })).content[0].text, /must be one of/);
+  const { cmd: as } = await run('active_status', { action: 'off' }, () => ({ active_status: 'off' }));
+  assert.equal(as.tool, 'active_status');
+  const { cmd: cm } = await run('li_chat_media', { account: 'LI', chat: 'Omar' }, () => ({ media: [] }));
+  assert.equal(cm.tool, 'li_chat_media');
+});
+
 test('offline app and revoke', async () => {
   // Pretend the app was last seen 2 minutes ago.
   const id = createHash('sha256').update(appToken).digest('hex');
